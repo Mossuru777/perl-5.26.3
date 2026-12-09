@@ -118,4 +118,7 @@ jobs:
             echo "Expected six image digests, found ${#images[@]}." >&2
             exit 1
           fi
-          docker buildx imagetools create --tag "$IMAGE_NAME:$IMAGE_TAG" "${images[@]}"
+          docker buildx imagetools create \
+            --tag "$IMAGE_NAME:$IMAGE_TAG" \
+            --tag "$IMAGE_NAME:latest" \
+            "${images[@]}"
