@@ -4,21 +4,80 @@ on:
   push:
     branches:
       - 'main'
+  schedule:
+    - cron: '23 18 * * *' # 03:23 JST
 
 permissions:
   contents: read
 
 concurrency:
   group: perl-image-publication
-  cancel-in-progress: true
+  queue: max
 
 env:
   IMAGE_NAME: docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/perl
   IMAGE_TAG: 5.26.3-trixie
+  BUILD_CONTEXT: ./5.026.003-main-trixie
+  BASE_ANNOTATION: io.github.mossuru777.perl.base-image
 
 jobs:
+  check-base:
+    name: Check base image
+    runs-on: ubuntu-latest
+    outputs:
+      base_image: ${{ steps.check.outputs.base_image }}
+      rebuild: ${{ steps.check.outputs.rebuild }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4.8.0
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_PERSONAL_ACCESS_TOKEN }}
+
+      - name: Resolve base image and compare with published image
+        id: check
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          base_image="$(sed -n 's/\r$//; s/^ARG BASE_IMAGE=//p' "$BUILD_CONTEXT/Dockerfile")"
+          digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$base_image")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          base_image="$base_image@$digest"
+          printf 'base_image=%s\n' "$base_image" >> "$GITHUB_OUTPUT"
+
+          if [[ "$EVENT_NAME" == schedule ]]; then
+            published_index() {
+              local index error
+              error="$RUNNER_TEMP/inspect-error"
+              if index="$(docker buildx imagetools inspect --raw "$IMAGE_NAME:$1" 2> "$error")"; then
+                printf '%s\n' "$index"
+              elif grep -Eq 'manifest unknown|: not found$' "$error"; then
+                printf '{}\n'
+              else
+                cat "$error" >&2
+                return 1
+              fi
+            }
+            version_index="$(published_index "$IMAGE_TAG")"
+            latest_index="$(published_index latest)"
+            version_base="$(jq -r --arg key "$BASE_ANNOTATION" '.annotations[$key] // empty' <<< "$version_index")"
+            if [[ "$version_base" == "$base_image" && "$version_index" == "$latest_index" ]]; then
+              echo 'Base image is unchanged and both tags are current.'
+              echo 'rebuild=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          echo 'rebuild=true' >> "$GITHUB_OUTPUT"
+
   build-image:
     name: Build ${{ matrix.platform }}
+    needs: check-base
+    if: needs.check-base.outputs.rebuild == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -68,7 +127,8 @@ jobs:
         id: build
         uses: docker/build-push-action@v7.4.0
         with:
-          context: ./5.026.003-main-trixie
+          context: ${{ env.BUILD_CONTEXT }}
+          build-args: BASE_IMAGE=${{ needs.check-base.outputs.base_image }}
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
 
@@ -88,7 +148,7 @@ jobs:
 
   publish-image:
     name: Publish multi-platform image
-    needs: build-image
+    needs: [check-base, build-image]
     runs-on: ubuntu-latest
     steps:
       - name: Download image digests
@@ -107,6 +167,8 @@ jobs:
           password: ${{ secrets.DOCKER_HUB_PERSONAL_ACCESS_TOKEN }}
 
       - name: Publish image index
+        env:
+          BASE_IMAGE: ${{ needs.check-base.outputs.base_image }}
         run: |
           images=()
           for file in "$RUNNER_TEMP"/digests/digest-*/image-digest; do
@@ -119,6 +181,7 @@ jobs:
             exit 1
           fi
           docker buildx imagetools create \
+            --annotation "index:$BASE_ANNOTATION=$BASE_IMAGE" \
             --tag "$IMAGE_NAME:$IMAGE_TAG" \
             --tag "$IMAGE_NAME:latest" \
             "${images[@]}"

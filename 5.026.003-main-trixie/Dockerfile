@@ -1,4 +1,5 @@
-FROM buildpack-deps:trixie
+ARG BASE_IMAGE=docker.io/library/buildpack-deps:trixie
+FROM ${BASE_IMAGE}
 
 COPY *.patch /usr/src/perl/
 WORKDIR /usr/src/perl
