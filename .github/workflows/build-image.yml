@@ -27,8 +27,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v5
         with:
-          context: ./5.026.003-main-bookworm
+          context: ./5.026.003-main-trixie
           platforms: linux/amd64,linux/arm/v7,linux/arm64,linux/386,linux/ppc64le,linux/s390x
           push: true
           tags: |
-            ${{ secrets.DOCKER_HUB_USERNAME }}/perl:5.26.3-bookworm
+            ${{ secrets.DOCKER_HUB_USERNAME }}/perl:5.26.3-trixie
