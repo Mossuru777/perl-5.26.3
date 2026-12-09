@@ -66,4 +66,4 @@ index 3ba66be598c..159916901a9 100644
 +         'expected error message from GDBM_File');
 +}
  
- unlink <fatal_dbmx*>;
+ unlink <Op_dbmx*>;
