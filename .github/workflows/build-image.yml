@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - 'main'
+    paths:
+      - '.github/workflows/build-image.yml'
+      - '5.026.003-main-trixie/Dockerfile'
+      - '5.026.003-main-trixie/*.patch'
   schedule:
     - cron: '23 18 * * *' # 03:23 JST
 
