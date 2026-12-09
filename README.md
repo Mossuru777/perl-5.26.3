@@ -8,7 +8,7 @@ This repository preserves Perl 5.26.3, the final release in the 5.26 series, in 
 
 ## Use the image
 
-Each successful publish updates both `5.26.3-trixie` and `latest` to point to the same image. Check [Docker Hub tags](https://hub.docker.com/r/mossuru777/perl/tags) for availability.
+Each successful publish updates both `5.26.3-trixie` and `5.26.3-latest` to point to the same image. Check [Docker Hub tags](https://hub.docker.com/r/mossuru777/perl/tags) for availability.
 
 ```sh
 docker pull mossuru777/perl:5.26.3-trixie

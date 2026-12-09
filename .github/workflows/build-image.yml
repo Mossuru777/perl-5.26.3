@@ -22,6 +22,7 @@ concurrency:
 env:
   IMAGE_NAME: docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/perl
   IMAGE_TAG: 5.26.3-trixie
+  RELEASE_ALIAS: 5.26.3-latest
   BUILD_CONTEXT: ./5.026.003-main-trixie
   BASE_ANNOTATION: io.github.mossuru777.perl.base-image
 
@@ -69,10 +70,9 @@ jobs:
               fi
             }
             version_index="$(published_index "$IMAGE_TAG")"
-            latest_index="$(published_index latest)"
             version_base="$(jq -r --arg key "$BASE_ANNOTATION" '.annotations[$key] // empty' <<< "$version_index")"
-            if [[ "$version_base" == "$base_image" && "$version_index" == "$latest_index" ]]; then
-              echo 'Base image is unchanged and both tags are current.'
+            if [[ "$version_base" == "$base_image" ]]; then
+              echo 'Base image is unchanged.'
               echo 'rebuild=false' >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -189,5 +189,5 @@ jobs:
           docker buildx imagetools create \
             --annotation "index:$BASE_ANNOTATION=$BASE_IMAGE" \
             --tag "$IMAGE_NAME:$IMAGE_TAG" \
-            --tag "$IMAGE_NAME:latest" \
+            --tag "$IMAGE_NAME:$RELEASE_ALIAS" \
             "${images[@]}"
