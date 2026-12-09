@@ -5,15 +5,55 @@ on:
     branches:
       - 'main'
 
+permissions:
+  contents: read
+
+concurrency:
+  group: perl-image-publication
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/perl
+  IMAGE_TAG: 5.26.3-trixie
+
 jobs:
   build-image:
-    runs-on: ubuntu-latest
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            artifact: linux-amd64
+          - platform: linux/arm/v7
+            runner: ubuntu-latest
+            artifact: linux-arm-v7
+            qemu: arm
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            artifact: linux-arm64
+          - platform: linux/386
+            runner: ubuntu-latest
+            artifact: linux-386
+          - platform: linux/ppc64le
+            runner: ubuntu-latest
+            artifact: linux-ppc64le
+            qemu: ppc64le
+          - platform: linux/s390x
+            runner: ubuntu-latest
+            artifact: linux-s390x
+            qemu: s390x
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
       - name: Set up QEMU
+        if: matrix.qemu != ''
         uses: docker/setup-qemu-action@v4.4.0
+        with:
+          platforms: ${{ matrix.qemu }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
@@ -24,11 +64,58 @@ jobs:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_PERSONAL_ACCESS_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@v7.4.0
         with:
           context: ./5.026.003-main-trixie
-          platforms: linux/amd64,linux/arm/v7,linux/arm64,linux/386,linux/ppc64le,linux/s390x
-          push: true
-          tags: |
-            ${{ secrets.DOCKER_HUB_USERNAME }}/perl:5.26.3-trixie
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Save image digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/image-digest"
+
+      - name: Upload image digest
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: digest-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/image-digest
+          if-no-files-found: error
+
+  publish-image:
+    name: Publish multi-platform image
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download image digests
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4.8.0
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_PERSONAL_ACCESS_TOKEN }}
+
+      - name: Publish image index
+        run: |
+          images=()
+          for file in "$RUNNER_TEMP"/digests/digest-*/image-digest; do
+            digest="$(cat "$file")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            images+=("$IMAGE_NAME@$digest")
+          done
+          if [[ ${#images[@]} -ne 6 ]]; then
+            echo "Expected six image digests, found ${#images[@]}." >&2
+            exit 1
+          fi
+          docker buildx imagetools create --tag "$IMAGE_NAME:$IMAGE_TAG" "${images[@]}"
